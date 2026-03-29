@@ -1,0 +1,19 @@
+{
+  "name": "architecture-lint",
+  "version": "0.1.0",
+  "description": "Generate ESLint boundaries config from Mermaid directory dependency graphs.",
+  "type": "module",
+  "bin": {
+    "architecture-lint": "./bin/architecture-lint.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "eslint",
+    "architecture",
+    "mermaid",
+    "boundaries"
+  ],
+  "license": "MIT"
+}
