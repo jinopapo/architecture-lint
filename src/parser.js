@@ -64,10 +64,20 @@ function stripNodeLabels(line) {
   return line.replace(NODE_PATTERN, "$1");
 }
 
+function ensureSubgraph(subgraphs, name) {
+  if (!subgraphs.has(name)) {
+    subgraphs.set(name, { name, members: new Set() });
+  }
+
+  return subgraphs.get(name);
+}
+
 export function parseMermaidArchitecture(source) {
   const aliases = new Map();
   const directories = new Set();
   const layerByNode = new Map();
+  const declaredNodes = new Set();
+  const subgraphs = new Map();
   const lines = source.split(/\r?\n/);
   const subgraphStack = [];
 
@@ -84,14 +94,31 @@ export function parseMermaidArchitecture(source) {
 
     const subgraph = collectSubgraph(line, aliases, layerByNode);
     if (subgraph) {
+      ensureSubgraph(subgraphs, subgraph);
       subgraphStack.push(subgraph);
       continue;
     }
 
     collectNodeDefinitions(line, aliases, subgraphStack[subgraphStack.length - 1], layerByNode);
+
+    for (const match of line.matchAll(NODE_PATTERN)) {
+      const id = match[1];
+      const directory = aliases.get(id);
+
+      if (!directory) {
+        continue;
+      }
+
+      declaredNodes.add(directory);
+
+      const currentSubgraph = subgraphStack[subgraphStack.length - 1];
+      if (currentSubgraph) {
+        ensureSubgraph(subgraphs, currentSubgraph).members.add(directory);
+      }
+    }
   }
 
-  for (const directory of aliases.values()) {
+  for (const directory of declaredNodes) {
     directories.add(directory);
   }
 
@@ -133,6 +160,10 @@ export function parseMermaidArchitecture(source) {
   return {
     directories: [...directories],
     edges,
-    layers
+    layers,
+    subgraphs: [...subgraphs.values()].map((subgraph) => ({
+      name: subgraph.name,
+      members: [...subgraph.members]
+    }))
   };
 }

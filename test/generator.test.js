@@ -41,6 +41,7 @@ test("parseMermaidArchitecture resolves aliases declared after edges", () => {
     { from: "apps/web", to: "packages/shared" }
   ]);
   assert.deepEqual(architecture.layers, {});
+  assert.deepEqual(architecture.subgraphs, []);
 });
 
 test("createBoundaryModel allows only explicitly declared dependencies", () => {
@@ -104,10 +105,64 @@ test("parseMermaidArchitecture tracks directories declared in the same subgraph 
   const architecture = parseMermaidArchitecture(source);
 
   assert.deepEqual(architecture.layers, {
-    domain: "domain",
     "packages/domain-order": "domain",
     "packages/domain-user": "domain"
   });
+  assert.deepEqual(architecture.subgraphs, [
+    {
+      name: "domain",
+      members: ["packages/domain-user", "packages/domain-order"]
+    }
+  ]);
+});
+
+test("createBoundaryModel keeps file nodes as file patterns and adds subgraph representative elements", () => {
+  const model = createBoundaryModel({
+    directories: ["core", "src/App.tsx", "src/component"],
+    edges: [{ from: "src/App.tsx", to: "src/component" }],
+    layers: {
+      "src/App.tsx": "React / src",
+      "src/component": "React / src"
+    },
+    subgraphs: [
+      {
+        name: "React / src",
+        members: ["src/App.tsx", "src/component"]
+      },
+      {
+        name: "Shared",
+        members: ["core"]
+      }
+    ]
+  });
+
+  assert.deepEqual(model.elements, [
+    {
+      type: "core",
+      directory: "core",
+      pattern: "core/**/*"
+    },
+    {
+      type: "react_src",
+      directory: "React / src",
+      pattern: "src/**/*"
+    },
+    {
+      type: "shared",
+      directory: "Shared",
+      pattern: "core/**/*"
+    },
+    {
+      type: "src_app_tsx",
+      directory: "src/App.tsx",
+      pattern: "src/App.tsx"
+    },
+    {
+      type: "src_component",
+      directory: "src/component",
+      pattern: "src/component/**/*"
+    }
+  ]);
 });
 
 test("createBoundaryModel allows same-layer dependencies when they are acyclic", () => {
@@ -158,7 +213,7 @@ test("generateEslintConfigFromMermaid renders flat config", () => {
 
   const output = generateEslintConfigFromMermaid(source);
 
-  assert.match(output, /import boundaries from "eslint-plugin-boundaries";/);
+  assert.match(output, /import boundaries from 'eslint-plugin-boundaries';/);
   assert.match(output, /"type": "apps_web_ui"/);
   assert.match(output, /"pattern": "packages\/domain\/\*\*\/\*"/);
   assert.match(output, /"from": "apps_web_ui"/);
@@ -178,4 +233,33 @@ test("generateEslintConfigFromMermaid supports baseDir and legacy output", () =>
   assert.match(output, /module\.exports = {/);
   assert.match(output, /"pattern": "src\/apps\/web\/\*\*\/\*"/);
   assert.match(output, /"pattern": "src\/packages\/shared\/\*\*\/\*"/);
+});
+
+test("generateEslintConfigFromMermaid renders subgraph representative elements and file patterns", () => {
+  const source = `flowchart LR
+    subgraph React [React / src]
+      App[src/App.tsx]
+      component[src/component]
+    end
+
+    subgraph Shared [Shared]
+      core[core]
+    end
+
+    App --> component
+    core --> core
+  `;
+
+  const output = generateEslintConfigFromMermaid(source);
+
+  assert.match(output, /const architectureElements = /);
+  assert.match(output, /"type": "react_src"/);
+  assert.match(output, /"pattern": "src\/\*\*\/\*"/);
+  assert.match(output, /"type": "shared"/);
+  assert.match(output, /"pattern": "core\/\*\*\/\*"/);
+  assert.match(output, /"type": "src_app_tsx"/);
+  assert.match(output, /"pattern": "src\/App\.tsx"/);
+  assert.match(output, /files: \['core\/\*\*\/\*\.\{ts,tsx\}', 'electron\/\*\*\/\*\.ts', 'src\/\*\*\/\*\.\{ts,tsx\}'\]/);
+  assert.doesNotMatch(output, /'boundaries\/no-unknown-files'/);
+  assert.doesNotMatch(output, /'boundaries\/no-unknown'/);
 });

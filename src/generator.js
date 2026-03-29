@@ -11,9 +11,22 @@ function trimSlashes(value) {
   return value.replace(/^\/+|\/+$/g, "");
 }
 
+function isFilePath(value) {
+  const lastSegment = trimSlashes(value).split("/").pop() ?? "";
+  return /\.[A-Za-z0-9]+$/.test(lastSegment);
+}
+
 function toCapturePattern(directory, baseDir = "") {
   const normalizedDirectory = trimSlashes(directory);
   const normalizedBaseDir = trimSlashes(baseDir);
+
+  if (isFilePath(normalizedDirectory)) {
+    if (!normalizedBaseDir) {
+      return normalizedDirectory;
+    }
+
+    return `${normalizedBaseDir}/${normalizedDirectory}`;
+  }
 
   if (!normalizedBaseDir) {
     return `${normalizedDirectory}/**/*`;
@@ -94,6 +107,45 @@ function findSameLayerCycle(architecture) {
   return { layer, nodes: cycleNodes.sort((a, b) => a.localeCompare(b)) };
 }
 
+function chooseRepresentativePattern(members, baseDir = "") {
+  const normalizedMembers = members.slice().sort((a, b) => a.localeCompare(b));
+  const rootDirectories = normalizedMembers.filter((member) => !member.includes("/"));
+
+  if (rootDirectories.length > 0) {
+    return toCapturePattern(rootDirectories[0], baseDir);
+  }
+
+  if (normalizedMembers.length === 0) {
+    return null;
+  }
+
+  const firstSegments = [...new Set(normalizedMembers.map((member) => member.split("/")[0]))];
+  if (firstSegments.length === 1) {
+    const root = firstSegments[0];
+    const normalizedBaseDir = trimSlashes(baseDir);
+    const relativeSegments = normalizedMembers.map((member) => member.split("/").slice(1));
+    const allDirectChildren = relativeSegments.every((segments) => segments.length === 1);
+    const allNestedOneLevel = relativeSegments.every((segments) => segments.length === 2);
+    const hasFile = normalizedMembers.some((member) => isFilePath(member));
+
+    let suffix = "**/*";
+    if (allDirectChildren && !hasFile) {
+      suffix = "*";
+    } else if (allNestedOneLevel && !hasFile) {
+      suffix = "*";
+    } else if (allDirectChildren && hasFile) {
+      suffix = "**/*";
+    }
+
+    if (!normalizedBaseDir) {
+      return `${root}/${suffix}`;
+    }
+    return `${normalizedBaseDir}/${root}/${suffix}`;
+  }
+
+  return toCapturePattern(normalizedMembers[0], baseDir);
+}
+
 export function createBoundaryModel(architecture, options = {}) {
   const { baseDir = "" } = options;
   const sameLayerCycle = findSameLayerCycle(architecture);
@@ -113,8 +165,27 @@ export function createBoundaryModel(architecture, options = {}) {
       pattern: toCapturePattern(directory, baseDir)
     }));
 
-  const elementByDirectory = new Map(elements.map((element) => [element.directory, element]));
-  const allowsByDirectory = new Map(elements.map((element) => [element.directory, new Set()]));
+  const existingDirectories = new Set(elements.map((element) => element.directory));
+  const extraElements = (architecture.subgraphs ?? [])
+    .filter((subgraph) => !existingDirectories.has(subgraph.name))
+    .map((subgraph) => {
+      const pattern = chooseRepresentativePattern(subgraph.members, baseDir);
+      if (!pattern) {
+        return null;
+      }
+
+      return {
+        type: toElementName(subgraph.name),
+        directory: subgraph.name,
+        pattern
+      };
+    })
+    .filter(Boolean);
+
+  const mergedElements = [...elements, ...extraElements].sort((a, b) => a.type.localeCompare(b.type));
+
+  const elementByDirectory = new Map(mergedElements.map((element) => [element.directory, element]));
+  const allowsByDirectory = new Map(mergedElements.map((element) => [element.directory, new Set()]));
 
   for (const edge of architecture.edges) {
     const from = elementByDirectory.get(edge.from);
@@ -124,38 +195,43 @@ export function createBoundaryModel(architecture, options = {}) {
     }
   }
 
-  const rules = elements.map((element) => ({
+  const rules = mergedElements.map((element) => ({
     from: element.type,
     allow: [...allowsByDirectory.get(element.directory)].sort((a, b) => a.localeCompare(b))
   }));
 
-  return { elements, rules };
+  return { elements: mergedElements, rules };
 }
 
 function renderFlatConfig(model) {
-  return `import boundaries from "eslint-plugin-boundaries";
+  return `import boundaries from 'eslint-plugin-boundaries';
+
+const architectureElements = ${JSON.stringify(
+    model.elements.map((element) => ({
+      type: element.type,
+      pattern: element.pattern
+    })),
+    null,
+    2
+  )};
+
+const architectureRules = ${JSON.stringify(model.rules, null, 2)};
 
 export default [
   {
+    files: ['core/**/*.{ts,tsx}', 'electron/**/*.ts', 'src/**/*.{ts,tsx}'],
     plugins: {
       boundaries
     },
     settings: {
-      "boundaries/elements": ${JSON.stringify(
-        model.elements.map((element) => ({
-          type: element.type,
-          pattern: element.pattern
-        })),
-        null,
-        2
-      )}
+      'boundaries/elements': architectureElements
     },
     rules: {
-      "boundaries/element-types": [
-        "error",
+      'boundaries/element-types': [
+        'error',
         {
-          default: "disallow",
-          rules: ${JSON.stringify(model.rules, null, 2)}
+          default: 'disallow',
+          rules: architectureRules
         }
       ]
     }
