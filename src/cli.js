@@ -6,19 +6,21 @@ function printHelp() {
   process.stdout.write(`architecture-lint
 
 Usage:
-  architecture-lint <input.mmd> [--output <file>] [--format flat|legacy] [--base-dir <dir>]
+  architecture-lint <input.mmd> [--output <file>] [--format flat|legacy] [--boundaries-version 5|6] [--base-dir <dir>]
 
 Options:
-  --output, -o   Write generated config to a file instead of stdout
-  --format       Output format: flat (default) or legacy
-  --base-dir     Prefix capture patterns with a base directory such as "src"
-  --help, -h     Show this help
+  --output, -o            Write generated config to a file instead of stdout
+  --format                Output format: flat (default) or legacy
+  --boundaries-version    eslint-plugin-boundaries major version: 5 (default) or 6
+  --base-dir              Prefix capture patterns with a base directory such as "src"
+  --help, -h              Show this help
 `);
 }
 
 function parseArgs(argv) {
   const args = {
-    format: "flat"
+    format: "flat",
+    boundariesVersion: "5"
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -47,6 +49,12 @@ function parseArgs(argv) {
       continue;
     }
 
+    if (token === "--boundaries-version") {
+      args.boundariesVersion = argv[index + 1];
+      index += 1;
+      continue;
+    }
+
     if (!args.input) {
       args.input = token;
       continue;
@@ -70,11 +78,16 @@ export function run(argv = process.argv.slice(2)) {
     throw new Error(`Unsupported format: ${args.format}`);
   }
 
+  if (!["5", "6"].includes(args.boundariesVersion)) {
+    throw new Error(`Unsupported boundaries version: ${args.boundariesVersion}`);
+  }
+
   const inputPath = path.resolve(args.input);
   const source = fs.readFileSync(inputPath, "utf8");
   const output = generateEslintConfigFromMermaid(source, {
     format: args.format,
-    baseDir: args.baseDir
+    baseDir: args.baseDir,
+    boundariesVersion: args.boundariesVersion
   });
 
   if (args.output) {

@@ -214,6 +214,7 @@ test("generateEslintConfigFromMermaid renders flat config", () => {
   const output = generateEslintConfigFromMermaid(source);
 
   assert.match(output, /import boundaries from 'eslint-plugin-boundaries';/);
+  assert.match(output, /'boundaries\/element-types': \[/);
   assert.match(output, /"type": "apps_web_ui"/);
   assert.match(output, /"pattern": "packages\/domain\/\*\*\/\*"/);
   assert.match(output, /"from": "apps_web_ui"/);
@@ -231,8 +232,105 @@ test("generateEslintConfigFromMermaid supports baseDir and legacy output", () =>
   });
 
   assert.match(output, /module\.exports = {/);
+  assert.match(output, /"boundaries\/element-types": \[/);
   assert.match(output, /"pattern": "src\/apps\/web\/\*\*\/\*"/);
   assert.match(output, /"pattern": "src\/packages\/shared\/\*\*\/\*"/);
+});
+
+test("generateEslintConfigFromMermaid renders v6 boundaries dependencies rules", () => {
+  const source = `graph TD
+    app[apps/web] --> shared[packages/shared]
+  `;
+
+  const output = generateEslintConfigFromMermaid(source, {
+    boundariesVersion: "6"
+  });
+
+  assert.match(output, /'boundaries\/dependencies': \[/);
+  assert.match(output, /"from": \{\s+"type": "apps_web"/);
+  assert.match(output, /"allow": \[\s+\{\s+"to": \{\s+"type": "packages_shared"/);
+  assert.doesNotMatch(output, /'boundaries\/element-types'/);
+});
+
+test("generateEslintConfigFromMermaid sorts v6 boundary elements from specific to broad", () => {
+  const source = `graph TD
+    broad[apps] --> deep[apps/web]
+    file[src/App.tsx] --> component[src/component]
+  `;
+
+  const output = generateEslintConfigFromMermaid(source, {
+    boundariesVersion: "6"
+  });
+
+  const appsIndex = output.indexOf('"type": "apps"');
+  const appsWebIndex = output.indexOf('"type": "apps_web"');
+  const srcAppIndex = output.indexOf('"type": "src_app_tsx"');
+  const srcComponentIndex = output.indexOf('"type": "src_component"');
+
+  assert.notEqual(appsIndex, -1);
+  assert.notEqual(appsWebIndex, -1);
+  assert.notEqual(srcAppIndex, -1);
+  assert.notEqual(srcComponentIndex, -1);
+  assert.ok(appsWebIndex < appsIndex);
+  assert.ok(srcAppIndex < srcComponentIndex);
+});
+
+test("generateEslintConfigFromMermaid keeps v5 boundary elements in existing order", () => {
+  const source = `graph TD
+    broad[apps] --> deep[apps/web]
+  `;
+
+  const output = generateEslintConfigFromMermaid(source, {
+    boundariesVersion: "5"
+  });
+
+  const appsIndex = output.indexOf('"type": "apps"');
+  const appsWebIndex = output.indexOf('"type": "apps_web"');
+
+  assert.notEqual(appsIndex, -1);
+  assert.notEqual(appsWebIndex, -1);
+  assert.ok(appsIndex < appsWebIndex);
+});
+
+test("generateEslintConfigFromMermaid sorts v6 subgraph representative elements after narrower matches", () => {
+  const source = `flowchart TD
+    subgraph React [React / src]
+      App[src/App.tsx]
+      component[src/component]
+    end
+
+    App --> component
+  `;
+
+  const output = generateEslintConfigFromMermaid(source, {
+    boundariesVersion: "6"
+  });
+
+  const srcAppIndex = output.indexOf('"type": "src_app_tsx"');
+  const srcComponentIndex = output.indexOf('"type": "src_component"');
+  const reactSrcIndex = output.indexOf('"type": "react_src"');
+
+  assert.notEqual(srcAppIndex, -1);
+  assert.notEqual(srcComponentIndex, -1);
+  assert.notEqual(reactSrcIndex, -1);
+  assert.ok(srcAppIndex < reactSrcIndex);
+  assert.ok(srcComponentIndex < reactSrcIndex);
+});
+
+test("generateEslintConfigFromMermaid renders v6 boundaries dependencies rules in legacy config", () => {
+  const source = `graph TD
+    app[apps/web] --> shared[packages/shared]
+  `;
+
+  const output = generateEslintConfigFromMermaid(source, {
+    format: "legacy",
+    boundariesVersion: "6"
+  });
+
+  assert.match(output, /"boundaries\/dependencies": \[/);
+  assert.match(output, /"from": \{\s+"type": "apps_web"/);
+  assert.match(output, /"allow": \[\s+\{\s+"to": \{\s+"type": "packages_shared"/);
+  assert.doesNotMatch(output, /"boundaries\/element-types"/);
 });
 
 test("generateEslintConfigFromMermaid renders subgraph representative elements and file patterns", () => {

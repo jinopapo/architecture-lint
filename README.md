@@ -52,6 +52,9 @@ export default [
 ];
 ```
 
+上記のデフォルト出力は `eslint-plugin-boundaries` 5系向けです。
+6系向けの object-based selector / `boundaries/dependencies` 形式を出したい場合は `--boundaries-version 6` を指定します。
+
 ## Mermaid の書式
 
 `graph` / `flowchart` と `A --> B` 形式をサポートします。ノードにはエイリアスをつけられ、エイリアス定義が後ろにあっても解決されます。
@@ -89,16 +92,60 @@ flowchart TD
 ```bash
 node ./bin/architecture-lint.js input.mmd --output eslint.config.js
 node ./bin/architecture-lint.js input.mmd --format legacy
+node ./bin/architecture-lint.js input.mmd --boundaries-version 6
 node ./bin/architecture-lint.js input.mmd --base-dir src
 ```
 
 `--format legacy` を使うと `.eslintrc.cjs` 向けの CommonJS 形式を出力します。
+`--boundaries-version 5|6` を使うと、`eslint-plugin-boundaries` のメジャーバージョンに合わせてルール名とルールの書式を切り替えます。デフォルトは既存互換の 5 系です。
 `--base-dir` を使うと、`apps/web/**/*` の代わりに `src/apps/web/**/*` のようなグロブを生成できます。
+
+### js-boundaries 6系向けの出力例
+
+```bash
+node ./bin/architecture-lint.js input.mmd --boundaries-version 6
+```
+
+```js
+import boundaries from "eslint-plugin-boundaries";
+
+export default [
+  {
+    plugins: {
+      boundaries
+    },
+    settings: {
+      "boundaries/elements": [
+        { type: "apps_web", pattern: "apps/web/**/*" },
+        { type: "packages_shared", pattern: "packages/shared/**/*" }
+      ]
+    },
+    rules: {
+      "boundaries/dependencies": [
+        "error",
+        {
+          default: "disallow",
+          rules: [
+            {
+              from: { type: "apps_web" },
+              allow: [{ to: { type: "packages_shared" } }]
+            },
+            {
+              from: { type: "packages_shared" },
+              allow: []
+            }
+          ]
+        }
+      ]
+    }
+  }
+];
+```
 
 ## 典型的なワークフロー
 
 ```bash
-node ./bin/architecture-lint.js ./architecture.mmd --base-dir src --output eslint.config.js
+node ./bin/architecture-lint.js ./architecture.mmd --base-dir src --boundaries-version 6 --output eslint.config.js
 ```
 
 ```js

@@ -146,6 +146,58 @@ function chooseRepresentativePattern(members, baseDir = "") {
   return toCapturePattern(normalizedMembers[0], baseDir);
 }
 
+function analyzePatternSpecificity(pattern) {
+  const segments = trimSlashes(pattern).split("/").filter(Boolean);
+
+  return {
+    isFilePattern: isFilePath(pattern),
+    fixedSegmentCount: segments.filter((segment) => !segment.includes("*")).length,
+    doubleStarCount: segments.filter((segment) => segment.includes("**")).length,
+    singleStarCount: segments.filter((segment) => segment.includes("*") && !segment.includes("**")).length,
+    segmentCount: segments.length,
+    patternLength: pattern.length
+  };
+}
+
+function compareElementSpecificity(left, right) {
+  const leftSpecificity = analyzePatternSpecificity(left.pattern);
+  const rightSpecificity = analyzePatternSpecificity(right.pattern);
+
+  if (leftSpecificity.isFilePattern !== rightSpecificity.isFilePattern) {
+    return leftSpecificity.isFilePattern ? -1 : 1;
+  }
+
+  if (leftSpecificity.fixedSegmentCount !== rightSpecificity.fixedSegmentCount) {
+    return rightSpecificity.fixedSegmentCount - leftSpecificity.fixedSegmentCount;
+  }
+
+  if (leftSpecificity.doubleStarCount !== rightSpecificity.doubleStarCount) {
+    return leftSpecificity.doubleStarCount - rightSpecificity.doubleStarCount;
+  }
+
+  if (leftSpecificity.singleStarCount !== rightSpecificity.singleStarCount) {
+    return leftSpecificity.singleStarCount - rightSpecificity.singleStarCount;
+  }
+
+  if (leftSpecificity.segmentCount !== rightSpecificity.segmentCount) {
+    return rightSpecificity.segmentCount - leftSpecificity.segmentCount;
+  }
+
+  if (leftSpecificity.patternLength !== rightSpecificity.patternLength) {
+    return rightSpecificity.patternLength - leftSpecificity.patternLength;
+  }
+
+  return left.type.localeCompare(right.type);
+}
+
+function getRenderedElements(model, boundariesVersion = "5") {
+  if (boundariesVersion !== "6") {
+    return model.elements;
+  }
+
+  return model.elements.slice().sort(compareElementSpecificity);
+}
+
 export function createBoundaryModel(architecture, options = {}) {
   const { baseDir = "" } = options;
   const sameLayerCycle = findSameLayerCycle(architecture);
@@ -203,11 +255,49 @@ export function createBoundaryModel(architecture, options = {}) {
   return { elements: mergedElements, rules };
 }
 
-function renderFlatConfig(model) {
+function createLegacyRuleEntries(model) {
+  return model.rules.map((rule) => ({
+    from: rule.from,
+    allow: rule.allow
+  }));
+}
+
+function createV6RuleEntries(model) {
+  return model.rules.map((rule) => ({
+    from: {
+      type: rule.from
+    },
+    allow: rule.allow.map((allowedType) => ({
+      to: {
+        type: allowedType
+      }
+    }))
+  }));
+}
+
+function createRenderedRuleConfig(model, boundariesVersion = "5") {
+  if (boundariesVersion === "6") {
+    return {
+      ruleName: "boundaries/dependencies",
+      rules: createV6RuleEntries(model)
+    };
+  }
+
+  return {
+    ruleName: "boundaries/element-types",
+    rules: createLegacyRuleEntries(model)
+  };
+}
+
+function renderFlatConfig(model, options = {}) {
+  const { boundariesVersion = "5" } = options;
+  const renderedRuleConfig = createRenderedRuleConfig(model, boundariesVersion);
+  const renderedElements = getRenderedElements(model, boundariesVersion);
+
   return `import boundaries from 'eslint-plugin-boundaries';
 
 const architectureElements = ${JSON.stringify(
-    model.elements.map((element) => ({
+    renderedElements.map((element) => ({
       type: element.type,
       pattern: element.pattern
     })),
@@ -215,7 +305,7 @@ const architectureElements = ${JSON.stringify(
     2
   )};
 
-const architectureRules = ${JSON.stringify(model.rules, null, 2)};
+const architectureRules = ${JSON.stringify(renderedRuleConfig.rules, null, 2)};
 
 export default [
   {
@@ -227,7 +317,7 @@ export default [
       'boundaries/elements': architectureElements
     },
     rules: {
-      'boundaries/element-types': [
+      '${renderedRuleConfig.ruleName}': [
         'error',
         {
           default: 'disallow',
@@ -240,12 +330,16 @@ export default [
 `;
 }
 
-function renderLegacyConfig(model) {
+function renderLegacyConfig(model, options = {}) {
+  const { boundariesVersion = "5" } = options;
+  const renderedRuleConfig = createRenderedRuleConfig(model, boundariesVersion);
+  const renderedElements = getRenderedElements(model, boundariesVersion);
+
   return `module.exports = {
   plugins: ["boundaries"],
   settings: {
     "boundaries/elements": ${JSON.stringify(
-      model.elements.map((element) => ({
+      renderedElements.map((element) => ({
         type: element.type,
         pattern: element.pattern
       })),
@@ -254,11 +348,11 @@ function renderLegacyConfig(model) {
     )}
   },
   rules: {
-    "boundaries/element-types": [
+    "${renderedRuleConfig.ruleName}": [
       "error",
       {
         default: "disallow",
-        rules: ${JSON.stringify(model.rules, null, 2)}
+        rules: ${JSON.stringify(renderedRuleConfig.rules, null, 2)}
       }
     ]
   }
@@ -273,8 +367,12 @@ export function generateEslintConfigFromMermaid(source, options = {}) {
   });
 
   if (options.format === "legacy") {
-    return renderLegacyConfig(model);
+    return renderLegacyConfig(model, {
+      boundariesVersion: options.boundariesVersion
+    });
   }
 
-  return renderFlatConfig(model);
+  return renderFlatConfig(model, {
+    boundariesVersion: options.boundariesVersion
+  });
 }
